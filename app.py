@@ -25,7 +25,7 @@ def api_get(path, params=None):
     request = urllib.request.Request(
         url, headers={"User-Agent": "NOVA-Paper-Trading/6.0", "Accept": "application/json"}
     )
-    with urllib.request.urlopen(request, timeout=15) as response:
+    with urllib.request.urlopen(request, timeout=8) as response:
         payload = json.loads(response.read().decode("utf-8"))
     return payload
 
@@ -156,13 +156,9 @@ def main_dashboard():
     try:
         books = get_orderbooks()
     except Exception as exc:
-        errors.append(f"دریافت اردربوک: {exc}")
-    for symbol, market in TRADE_MARKETS.items():
-        try:
-            indicators[symbol] = get_indicators(market)
-        except Exception as exc:
-            errors.append(f"{market} تحلیل: {exc}")
+        errors.append(f"دریافت اردربوک: {type(exc).__name__}: {exc}")
 
+    # Render live order-book data before the slower candle requests.
     rows = []
     for symbol, book in books.items():
         rows.append({
@@ -180,6 +176,12 @@ def main_dashboard():
         st.error("قیمت بازار دریافت نشد؛ ورود آزمایشی جدید متوقف است.")
 
     st.subheader("تحلیل تکنیکال ۱۵ دقیقه‌ای")
+    with st.spinner("در حال دریافت کندل‌های ۱۵ دقیقه‌ای..."):
+        for symbol, market in TRADE_MARKETS.items():
+            try:
+                indicators[symbol] = get_indicators(market)
+            except Exception as exc:
+                errors.append(f"{market} تحلیل: {type(exc).__name__}: {exc}")
     ind_rows = [{
         "ارز": symbol, "EMA 20 (ریال)": v["ema20"], "EMA 50 (ریال)": v["ema50"],
         "RSI 14": v["rsi"], "سیگنال": v["signal"], "کندل تکمیل‌شده": v["candles"],
