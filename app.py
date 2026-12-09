@@ -35,4 +35,4 @@ st.info("در این نسخه هنوز قیمت زنده و اتصال به صر
 
 st.write("زمان مشاهده:", datetime.now().strftime("%Y-%m-%d %H:%M"))
 
-st.caption("NOVA v2 - Paper Trading Only")
+st.caption("NOVA v2.1 - Paper Trading Only")
