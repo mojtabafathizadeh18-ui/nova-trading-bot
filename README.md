@@ -7,7 +7,7 @@ NOVA is developed in safe, testable stages. The current dashboard uses Nobitex p
 - Streamlit dashboard reads public Nobitex order books from \`GET /v3/orderbook/all\`.
 - Technical indicators use public 15-minute OHLC candles from \`GET /market/udf/history\`.
 - Paper markets: BTCIRT, ETHIRT, XRPIRT.
-- The separate worker reads the same public all-orderbooks endpoint and stores snapshots in SQLite.
+- The separate worker reads public order books, calculates 15-minute indicators, runs a persistent PAPER-only strategy, and stores snapshots, account state, open position, closed trades, and cycle summaries in SQLite.
 - No account login, API token, real order, or withdrawal is implemented.
 - Streamlit Community Cloud and the phone's Termux worker are separate processes; the phone database is not automatically shared with the hosted dashboard.
 
@@ -32,6 +32,13 @@ docker run -d --name nova-worker --restart unless-stopped \\
 
 Use a persistent volume. A web-app sleep policy or ephemeral filesystem is not suitable for a continuous worker.
 
+## Persistent worker paper trading
+
+- Default simulated starting balance: 10,000,000 toman (100,000,000 rial); configurable with `NOVA_INITIAL_TOMAN` before first database creation.
+- The worker checks public order books every 20 seconds and refreshes 15-minute candle indicators about once per minute.
+- SQLite persists the paper balance, open position, trade history, market snapshots, and worker-cycle summaries across restarts.
+- The account is initialized only when its database is first created. Deleting the database resets the simulation history.
+
 ## Paper trading rules
 
 - Risk budget per trade: 0.5% of account equity.
@@ -42,14 +49,14 @@ Use a persistent volume. A web-app sleep policy or ephemeral filesystem is not s
 - Buy entries use the public best ask; exits use the public best bid.
 - All P&L is simulated and displayed in IRR (rial); the initial balance input is in toman.
 
-The current paper account and trade history live in Streamlit session state and may reset when the app session/server restarts. They are not yet a durable ledger.
+The dashboard's own paper account lives in Streamlit session state and may reset. The Termux/Docker worker has a separate persistent SQLite paper account that survives worker restarts. The dashboard does not automatically read the phone's SQLite database.
 
 ## Not implemented
 
 - Real exchange trading or account connection.
 - Automated profit withdrawals or wallet transfers.
 - Guaranteed profit or daily returns.
-- A guaranteed 24/7 execution service. The Streamlit dashboard scans while its browser session is active; the Termux worker runs only while Android keeps it alive.
+- A guaranteed 24/7 execution service. The Streamlit dashboard scans while its browser session is active; the Termux worker runs only while Android keeps it alive. Android battery management, loss of connectivity, or a closed Termux process can interrupt it.
 
 ## Safety roadmap
 
