@@ -1,42 +1,62 @@
 # NOVA Trading Bot
 
-NOVA is being developed in safe stages. Current exchange integration work targets Nobitex.
+NOVA is developed in safe, testable stages. The current dashboard uses Nobitex public market data and simulates trades only.
 
-## Current status
+## Current implementation
 
-- Streamlit dashboard: existing Kraken-based paper-trading prototype (v5.0).
-- Nobitex background worker: read-only public order-book collector.
-- Worker stores timestamped bid/ask/mid-price snapshots in SQLite.
+- Streamlit dashboard reads public Nobitex order books from \`GET /v3/orderbook/all\`.
+- Technical indicators use public 15-minute OHLC candles from \`GET /market/udf/history\`.
+- Paper markets: BTCIRT, ETHIRT, XRPIRT.
+- The separate worker reads the same public all-orderbooks endpoint and stores snapshots in SQLite.
 - No account login, API token, real order, or withdrawal is implemented.
-- The worker is separate from Streamlit. It runs only while deployed on an always-on worker service.
+- Streamlit Community Cloud and the phone's Termux worker are separate processes; the phone database is not automatically shared with the hosted dashboard.
 
-## Run the Nobitex read-only worker
+## Run the read-only worker
 
 Python 3.12+; no extra packages are required:
 
-```bash
+\`\`\`bash
 python worker.py
-```
+\`\`\`
 
-Optional environment variables are listed in `.env.example`. The database is created at `data/nova.sqlite3` by default.
+Optional environment variables are listed in \`.env.example\`. The database defaults to \`data/nova.sqlite3\`.
 
 ## Docker
 
-```bash
+\`\`\`bash
 docker build -t nova-worker .
-docker run -d --name nova-worker --restart unless-stopped \
-  -v nova-data:/data \
+docker run -d --name nova-worker --restart unless-stopped \\
+  -v nova-data:/data \\
   -e NOVA_DB_PATH=/data/nova.sqlite3 nova-worker
-```
+\`\`\`
 
-Use a persistent disk/volume with any hosting provider. A web-app sleep policy or ephemeral filesystem is not suitable for a continuous worker. Do not put credentials in the image or repository.
+Use a persistent volume. A web-app sleep policy or ephemeral filesystem is not suitable for a continuous worker.
+
+## Paper trading rules
+
+- Risk budget per trade: 0.5% of account equity.
+- Daily loss stop: 1% of equity at the start of the UTC day.
+- Stop loss: 1.5%; take profit: 3%.
+- One open position maximum; no leverage.
+- Simulated fee assumption: 0.1% per side.
+- Buy entries use the public best ask; exits use the public best bid.
+- All P&L is simulated and displayed in IRR (rial); the initial balance input is in toman.
+
+The current paper account and trade history live in Streamlit session state and may reset when the app session/server restarts. They are not yet a durable ledger.
+
+## Not implemented
+
+- Real exchange trading or account connection.
+- Automated profit withdrawals or wallet transfers.
+- Guaranteed profit or daily returns.
+- A guaranteed 24/7 execution service. The Streamlit dashboard scans while its browser session is active; the Termux worker runs only while Android keeps it alive.
 
 ## Safety roadmap
 
-1. Verify the read-only market collector and persistent storage.
-2. Build a paper-trading engine against Nobitex market data and persist every simulated order/trade.
-3. Validate risk controls and reconciliation over an extended test period.
-4. Only then consider live spot trading with a dedicated API key restricted to the minimum required permissions.
-5. Profit transfer remains disabled until destination/network validation, withdrawal allowlisting, limits, and explicit human approval are implemented and tested.
+1. Confirm public market data and candle consistency.
+2. Add durable paper-trade storage, reconciliation, monitoring, and restart recovery.
+3. Validate strategy and risk controls over an extended paper-trading period.
+4. Only then consider spot trading with minimum permissions and explicit user approval.
+5. Profit transfer remains disabled until destination/network validation, withdrawal allowlisting, strict limits, idempotency, and human approval are designed and tested.
 
-Never commit passwords, API keys, private keys, seed phrases, or one-time codes. Profit and positive daily returns are not guaranteed.
+Never commit passwords, API keys, private keys, seed phrases, or one-time codes. Positive returns are not guaranteed.
