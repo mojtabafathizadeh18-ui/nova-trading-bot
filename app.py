@@ -34,7 +34,7 @@ def kraken_get(endpoint, params):
     return payload.get("result", {})
 
 
-@st.cache_data(ttl=30, show_spinner=False)
+@st.cache_data(ttl=15, show_spinner=False)
 def get_ticker(symbol, pair):
     result = kraken_get("Ticker", {"pair": pair})
     if not result:
@@ -51,13 +51,13 @@ def get_ticker(symbol, pair):
     }
 
 
-@st.cache_data(ttl=300, show_spinner=False)
+@st.cache_data(ttl=20, show_spinner=False)
 def get_indicators(symbol, pair):
     result = kraken_get("OHLC", {"pair": pair, "interval": 15})
     candle_key = next((key for key in result if key != "last"), None)
     if candle_key is None:
         raise ValueError("No OHLC candles returned")
-    candles = result[candle_key]
+    candles = result[candle_key][:-1]
     if len(candles) < 60:
         raise ValueError("Not enough candle history for EMA 50")
 
@@ -107,6 +107,7 @@ def init_paper_account(starting_cash):
     st.session_state.paper_trades = []
     st.session_state.paper_day = datetime.now(timezone.utc).date().isoformat()
     st.session_state.paper_day_start_equity = float(starting_cash)
+    st.session_state.paper_last_entry_time = None
 
 
 def close_paper_position(exit_price, reason):
@@ -133,216 +134,219 @@ def close_paper_position(exit_price, reason):
     st.session_state.paper_position = None
 
 
-st.title("🚀 NOVA")
-st.subheader("داشبورد قیمت زنده، تحلیل و معاملات آزمایشی")
-st.warning("PAPER MODE: فقط داده عمومی بازار. هیچ سفارش واقعی یا اتصال معاملاتی وجود ندارد.")
-st.success("امنیت: بدون API Key، بدون اهرم و بدون ارسال سفارش به صرافی.")
+@st.fragment(run_every="20s")
+def trading_dashboard():
+    st.title("🚀 NOVA")
+    st.subheader("داشبورد قیمت زنده، تحلیل و معاملات آزمایشی خودکار")
+    st.info("اسکن خودکار هر ۲۰ ثانیه؛ برای ادامه اسکن، داشبورد باید در مرورگر باز بماند.")
+    st.warning("PAPER MODE: فقط داده عمومی بازار. هیچ سفارش واقعی یا اتصال معاملاتی وجود ندارد.")
+    st.success("امنیت: بدون API Key، بدون اهرم و بدون ارسال سفارش به صرافی.")
 
-capital_input = st.number_input("سرمایه اولیه حساب آزمایشی (دلار)", min_value=10.0, value=100.0, step=10.0)
-if "paper_cash" not in st.session_state:
-    init_paper_account(capital_input)
+    capital_input = st.number_input("سرمایه اولیه حساب آزمایشی (دلار)", min_value=10.0, value=100.0, step=10.0)
+    if "paper_cash" not in st.session_state:
+        init_paper_account(capital_input)
 
-with st.expander("تنظیمات مدیریت ریسک"):
-    st.write("ریسک هر معامله: ۰٫۵٪ از ارزش حساب")
-    st.write("حد زیان روزانه: ۱٪ از ارزش حساب ابتدای روز")
-    st.write("حد ضرر: ۱٫۵٪ پایین‌تر از قیمت ورود")
-    st.write("حد سود: ۳٪ بالاتر از قیمت ورود (نسبت سود به زیان هدف ۲ به ۱)")
-    st.write("حداکثر یک موقعیت هم‌زمان | بدون اهرم | کارمزد فرضی هر سمت: ۰٫۱٪")
-    st.caption("این‌ها تنظیمات شبیه‌سازی محافظه‌کارانه‌اند، نه تضمین عملکرد.")
+    with st.expander("تنظیمات مدیریت ریسک"):
+        st.write("ریسک هر معامله: ۰٫۵٪ از ارزش حساب")
+        st.write("حد زیان روزانه: ۱٪ از ارزش حساب ابتدای روز")
+        st.write("حد ضرر: ۱٫۵٪ پایین‌تر از قیمت ورود")
+        st.write("حد سود: ۳٪ بالاتر از قیمت ورود (نسبت سود به زیان هدف ۲ به ۱)")
+        st.write("حداکثر یک موقعیت هم‌زمان | بدون اهرم | کارمزد فرضی هر سمت: ۰٫۱٪")
+        st.caption("این‌ها تنظیمات شبیه‌سازی محافظه‌کارانه‌اند، نه تضمین عملکرد.")
 
-col_reset, col_refresh = st.columns(2)
-with col_reset:
-    reset_clicked = st.button("شروع مجدد حساب آزمایشی")
-with col_refresh:
-    refresh_clicked = st.button("🔄 تازه‌سازی قیمت‌ها")
-if reset_clicked:
-    init_paper_account(capital_input)
-    st.rerun()
-if refresh_clicked:
-    st.cache_data.clear()
-    st.rerun()
+    col_reset, col_refresh = st.columns(2)
+    with col_reset:
+        reset_clicked = st.button("شروع مجدد حساب آزمایشی")
+    with col_refresh:
+        refresh_clicked = st.button("🔄 تازه‌سازی قیمت‌ها")
+    if reset_clicked:
+        init_paper_account(capital_input)
+        st.rerun()
+    if refresh_clicked:
+        st.cache_data.clear()
+        st.rerun()
 
-price_rows = []
-indicator_rows = []
-errors = []
-with st.spinner("دریافت قیمت و محاسبه اندیکاتورها..."):
-    for symbol, pair in PAIRS.items():
-        try:
-            price_rows.append(get_ticker(symbol, pair))
-        except Exception as exc:
-            errors.append(f"{symbol} قیمت: {exc}")
-        try:
-            indicator_rows.append(get_indicators(symbol, pair))
-        except Exception as exc:
-            errors.append(f"{symbol} تحلیل: {exc}")
+    price_rows = []
+    indicator_rows = []
+    errors = []
+    with st.spinner("دریافت قیمت و محاسبه اندیکاتورها..."):
+        for symbol, pair in PAIRS.items():
+            try:
+                price_rows.append(get_ticker(symbol, pair))
+            except Exception as exc:
+                errors.append(f"{symbol} قیمت: {exc}")
+            try:
+                indicator_rows.append(get_indicators(symbol, pair))
+            except Exception as exc:
+                errors.append(f"{symbol} تحلیل: {exc}")
 
-prices = {row["ارز"]: row for row in price_rows}
-signals = {row["ارز"]: row for row in indicator_rows}
+    prices = {row["ارز"]: row for row in price_rows}
+    signals = {row["ارز"]: row for row in indicator_rows}
 
-st.divider()
-st.subheader("قیمت زنده ارزها")
-if price_rows:
-    price_df = pd.DataFrame(price_rows)
-    st.dataframe(price_df.style.format({
-        "آخرین قیمت (USD)": "${:,.6f}",
-        "خرید (Bid)": "${:,.6f}",
-        "فروش (Ask)": "${:,.6f}",
-        "بیشترین ۲۴ساعت": "${:,.6f}",
-        "کمترین ۲۴ساعت": "${:,.6f}",
-        "حجم ۲۴ساعت": "{:,.2f}",
-    }), use_container_width=True, hide_index=True)
-else:
-    st.error("قیمت دریافت نشد؛ موتور معاملات در این نوبت غیرفعال است.")
-
-st.divider()
-st.subheader("تحلیل تکنیکال آزمایشی")
-if indicator_rows:
-    ind_df = pd.DataFrame(indicator_rows)
-    st.dataframe(ind_df.style.format({
-        "قیمت آخرین کندل": "${:,.6f}",
-        "EMA 20": "${:,.6f}",
-        "EMA 50": "${:,.6f}",
-        "RSI 14": "{:.2f}",
-    }, na_rep="—"), use_container_width=True, hide_index=True)
-else:
-    st.warning("داده کافی برای تحلیل تکنیکال دریافت نشد.")
-
-# Mark-to-market and automatic simulated exits at the current public bid.
-position = st.session_state.paper_position
-if position is not None and position["symbol"] in prices:
-    live_bid = prices[position["symbol"]]["خرید (Bid)"]
-    if live_bid <= position["stop_loss"]:
-        close_paper_position(live_bid, "حد ضرر")
-    elif live_bid >= position["take_profit"]:
-        close_paper_position(live_bid, "حد سود")
-
-# Reset the daily loss reference at UTC day boundary.
-today = datetime.now(timezone.utc).date().isoformat()
-if st.session_state.paper_day != today:
-    current_position = st.session_state.paper_position
-    current_equity = st.session_state.paper_cash
-    if current_position is not None and current_position["symbol"] in prices:
-        current_equity += current_position["quantity"] * prices[current_position["symbol"]]["خرید (Bid)"]
-    st.session_state.paper_day = today
-    st.session_state.paper_day_start_equity = current_equity
-
-position = st.session_state.paper_position
-unrealized_pnl = 0.0
-position_value = 0.0
-if position is not None and position["symbol"] in prices:
-    current_bid = prices[position["symbol"]]["خرید (Bid)"]
-    position_value = position["quantity"] * current_bid
-    estimated_exit_fee = position_value * FEE_RATE
-    unrealized_pnl = (
-        position["quantity"] * (current_bid - position["entry_price"])
-        - position["entry_fee"]
-        - estimated_exit_fee
-    )
-
-equity = st.session_state.paper_cash + position_value
-today_realized = sum(
-    trade["سود/زیان خالص"]
-    for trade in st.session_state.paper_trades
-    if trade["زمان بسته‌شدن (UTC)"].startswith(today)
-)
-daily_pnl = today_realized + unrealized_pnl
-daily_limit_amount = st.session_state.paper_day_start_equity * DAILY_LOSS_LIMIT
-daily_limit_hit = daily_pnl <= -daily_limit_amount
-
-st.divider()
-st.subheader("موتور معاملات آزمایشی")
-m1, m2, m3, m4 = st.columns(4)
-m1.metric("موجودی نقدی", f"${st.session_state.paper_cash:,.2f}")
-m2.metric("ارزش کل حساب", f"${equity:,.2f}")
-m3.metric("سود/زیان امروز", f"${daily_pnl:,.2f}")
-m4.metric("حد زیان روزانه", f"${daily_limit_amount:,.2f}")
-
-if daily_limit_hit:
-    st.error("حد زیان روزانه فعال شده؛ باز کردن معامله جدید تا روز بعد متوقف است.")
-
-if st.session_state.paper_position is not None:
-    p = st.session_state.paper_position
-    st.info(
-        f"موقعیت باز: {p['symbol']} | ورود: ${p['entry_price']:,.6f} | "
-        f"حد ضرر: ${p['stop_loss']:,.6f} | حد سود: ${p['take_profit']:,.6f} | "
-        f"سود/زیان شناور: ${unrealized_pnl:,.2f}"
-    )
-    if st.button("بستن دستی موقعیت آزمایشی"):
-        if p["symbol"] in prices:
-            close_paper_position(prices[p["symbol"]]["خرید (Bid)"], "بستن دستی")
-            st.rerun()
-        else:
-            st.error("قیمت خروج در دسترس نیست؛ فعلاً موقعیت باز می‌ماند.")
-else:
-    eligible_symbols = [
-        symbol for symbol, signal in signals.items()
-        if signal["وضعیت تحلیلی"] == "روند صعودی" and symbol in prices
-    ]
-    if not price_rows:
-        st.caption("برای باز کردن معامله باید قیمت زنده دریافت شود.")
-    elif not eligible_symbols:
-        st.info("در حال حاضر هیچ ارز دارای سیگنال صعودی تأییدشده نیست؛ طبق قوانین NOVA معامله‌ای باز نمی‌شود.")
+    st.divider()
+    st.subheader("قیمت زنده ارزها")
+    if price_rows:
+        price_df = pd.DataFrame(price_rows)
+        st.dataframe(price_df.style.format({
+            "آخرین قیمت (USD)": "${:,.6f}",
+            "خرید (Bid)": "${:,.6f}",
+            "فروش (Ask)": "${:,.6f}",
+            "بیشترین ۲۴ساعت": "${:,.6f}",
+            "کمترین ۲۴ساعت": "${:,.6f}",
+            "حجم ۲۴ساعت": "{:,.2f}",
+        }), use_container_width=True, hide_index=True)
     else:
-        chosen = st.selectbox("ارز دارای سیگنال صعودی", eligible_symbols)
-        chosen_signal = signals[chosen]
-        st.write(
-            f"سیگنال {chosen}: {chosen_signal['وضعیت تحلیلی']} | "
-            f"RSI: {chosen_signal['RSI 14']:.2f}"
+        st.error("قیمت دریافت نشد؛ موتور معاملات در این نوبت غیرفعال است.")
+
+    st.divider()
+    st.subheader("تحلیل تکنیکال آزمایشی")
+    if indicator_rows:
+        ind_df = pd.DataFrame(indicator_rows)
+        st.dataframe(ind_df.style.format({
+            "قیمت آخرین کندل": "${:,.6f}",
+            "EMA 20": "${:,.6f}",
+            "EMA 50": "${:,.6f}",
+            "RSI 14": "{:.2f}",
+        }, na_rep="—"), use_container_width=True, hide_index=True)
+    else:
+        st.warning("داده کافی برای تحلیل تکنیکال دریافت نشد.")
+
+    # Mark-to-market and automatic simulated exits at the current public bid.
+    position = st.session_state.paper_position
+    if position is not None and position["symbol"] in prices:
+        live_bid = prices[position["symbol"]]["خرید (Bid)"]
+        if live_bid <= position["stop_loss"]:
+            close_paper_position(live_bid, "حد ضرر")
+        elif live_bid >= position["take_profit"]:
+            close_paper_position(live_bid, "حد سود")
+
+    # Reset the daily loss reference at UTC day boundary.
+    today = datetime.now(timezone.utc).date().isoformat()
+    if st.session_state.paper_day != today:
+        current_position = st.session_state.paper_position
+        current_equity = st.session_state.paper_cash
+        if current_position is not None and current_position["symbol"] in prices:
+            current_equity += current_position["quantity"] * prices[current_position["symbol"]]["خرید (Bid)"]
+        st.session_state.paper_day = today
+        st.session_state.paper_day_start_equity = current_equity
+
+    position = st.session_state.paper_position
+    unrealized_pnl = 0.0
+    position_value = 0.0
+    if position is not None and position["symbol"] in prices:
+        current_bid = prices[position["symbol"]]["خرید (Bid)"]
+        position_value = position["quantity"] * current_bid
+        estimated_exit_fee = position_value * FEE_RATE
+        unrealized_pnl = (
+            position["quantity"] * (current_bid - position["entry_price"])
+            - position["entry_fee"]
+            - estimated_exit_fee
         )
-        if daily_limit_hit:
-            st.button("باز کردن معامله آزمایشی", disabled=True)
+
+    equity = st.session_state.paper_cash + position_value
+    today_realized = sum(
+        trade["سود/زیان خالص"]
+        for trade in st.session_state.paper_trades
+        if trade["زمان بسته‌شدن (UTC)"].startswith(today)
+    )
+    daily_pnl = today_realized + unrealized_pnl
+    daily_limit_amount = st.session_state.paper_day_start_equity * DAILY_LOSS_LIMIT
+    daily_limit_hit = daily_pnl <= -daily_limit_amount
+
+    st.divider()
+    st.subheader("موتور معاملات آزمایشی")
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("موجودی نقدی", f"${st.session_state.paper_cash:,.2f}")
+    m2.metric("ارزش کل حساب", f"${equity:,.2f}")
+    m3.metric("سود/زیان امروز", f"${daily_pnl:,.2f}")
+    m4.metric("حد زیان روزانه", f"${daily_limit_amount:,.2f}")
+
+    if daily_limit_hit:
+        st.error("حد زیان روزانه فعال شده؛ باز کردن معامله جدید تا روز بعد متوقف است.")
+
+    if st.session_state.paper_position is not None:
+        p = st.session_state.paper_position
+        st.info(
+            f"موقعیت باز: {p['symbol']} | ورود: ${p['entry_price']:,.6f} | "
+            f"حد ضرر: ${p['stop_loss']:,.6f} | حد سود: ${p['take_profit']:,.6f} | "
+            f"سود/زیان شناور: ${unrealized_pnl:,.2f}"
+        )
+        if st.button("بستن دستی موقعیت آزمایشی"):
+            if p["symbol"] in prices:
+                close_paper_position(prices[p["symbol"]]["خرید (Bid)"], "بستن دستی")
+                st.rerun()
+            else:
+                st.error("قیمت خروج در دسترس نیست؛ فعلاً موقعیت باز می‌ماند.")
+    else:
+        eligible_symbols = [
+            (symbol, signal) for symbol, signal in signals.items()
+            if signal["وضعیت تحلیلی"] == "روند صعودی" and symbol in prices
+            and signal["RSI 14"] is not None and 50 <= signal["RSI 14"] <= 65
+        ]
+        cooldown_active = False
+        last_entry = st.session_state.get("paper_last_entry_time")
+        if last_entry:
+            try:
+                last_dt = datetime.strptime(last_entry, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+                cooldown_active = (datetime.now(timezone.utc) - last_dt).total_seconds() < 300
+            except ValueError:
+                cooldown_active = False
+        if not price_rows:
+            st.warning("قیمت زنده در دسترس نیست؛ ورود خودکار متوقف شد.")
+        elif daily_limit_hit:
+            st.error("سقف زیان روزانه فعال است؛ موتور ورود خودکار متوقف شد.")
+        elif cooldown_active:
+            st.info("دوره استراحت ۵ دقیقه‌ای پس از آخرین ورود فعال است.")
+        elif not eligible_symbols:
+            st.info("سیگنال معتبر وجود ندارد؛ NOVA معامله‌ای باز نمی‌کند.")
         else:
-            if st.button("باز کردن معامله آزمایشی"):
-                ask_price = prices[chosen]["فروش (Ask)"]
-                account_equity = equity
-                risk_budget = account_equity * RISK_PER_TRADE
-                stop_price = ask_price * (1 - STOP_DISTANCE)
-                target_price = ask_price * (1 + TAKE_PROFIT_DISTANCE)
-                quantity_by_risk = risk_budget / (ask_price - stop_price)
-                max_affordable_quantity = st.session_state.paper_cash / (ask_price * (1 + FEE_RATE))
-                quantity = min(quantity_by_risk, max_affordable_quantity)
-                notional = quantity * ask_price
-                entry_fee = notional * FEE_RATE
-                if quantity <= 0 or notional < 5:
-                    st.error("موجودی برای حداقل اندازه موقعیت کافی نیست.")
-                else:
-                    st.session_state.paper_cash -= notional + entry_fee
-                    st.session_state.paper_position = {
-                        "symbol": chosen,
-                        "entry_price": ask_price,
-                        "quantity": quantity,
-                        "entry_fee": entry_fee,
-                        "stop_loss": stop_price,
-                        "take_profit": target_price,
-                        "opened_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
-                    }
-                    st.rerun()
+            chosen, chosen_signal = max(eligible_symbols, key=lambda item: (item[1]["EMA 20"] / item[1]["EMA 50"] - 1))
+            ask_price = prices[chosen]["فروش (Ask)"]
+            risk_budget = equity * RISK_PER_TRADE
+            stop_price = ask_price * (1 - STOP_DISTANCE)
+            target_price = ask_price * (1 + TAKE_PROFIT_DISTANCE)
+            quantity_by_risk = risk_budget / (ask_price - stop_price)
+            max_affordable_quantity = st.session_state.paper_cash / (ask_price * (1 + FEE_RATE))
+            quantity = min(quantity_by_risk, max_affordable_quantity)
+            notional = quantity * ask_price
+            entry_fee = notional * FEE_RATE
+            if quantity > 0 and notional >= 5:
+                st.session_state.paper_cash -= notional + entry_fee
+                opened_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+                st.session_state.paper_position = {
+                    "symbol": chosen, "entry_price": ask_price, "quantity": quantity,
+                    "entry_fee": entry_fee, "stop_loss": stop_price,
+                    "take_profit": target_price, "opened_at": opened_at,
+                }
+                st.session_state.paper_last_entry_time = opened_at
+                st.success(f"ورود خودکار آزمایشی: {chosen} | قیمت ورود ${ask_price:,.6f} | RSI {chosen_signal['RSI 14']:.2f}")
+            else:
+                st.warning("اندازه موقعیت کمتر از حداقل مجاز است؛ معامله باز نشد.")
+    st.caption("در نشست باز مرورگر، NOVA هر ۲۰ ثانیه بازار را اسکن و در صورت وجود سیگنال معتبر معامله آزمایشی را خودکار باز/مدیریت می‌کند؛ این سرویس پس‌زمینه دائمی نیست.")
 
-st.caption(
-    "خروج خودکار حد سود/ضرر هنگام بارگذاری مجدد داشبورد و دریافت قیمت انجام می‌شود؛ "
-    "این شبیه‌سازی اجرای پیوسته در پس‌زمینه ندارد."
-)
+    st.divider()
+    st.subheader("تاریخچه معاملات آزمایشی")
+    if st.session_state.paper_trades:
+        history = pd.DataFrame(st.session_state.paper_trades)
+        st.dataframe(history.style.format({
+            "قیمت ورود": "${:,.6f}",
+            "قیمت خروج": "${:,.6f}",
+            "مقدار": "{:.8f}",
+            "کارمزد کل": "${:,.4f}",
+            "سود/زیان خالص": "${:,.4f}",
+        }), use_container_width=True, hide_index=True)
+        total_pnl = sum(t["سود/زیان خالص"] for t in st.session_state.paper_trades)
+        st.metric("سود/زیان خالص معاملات بسته‌شده", f"${total_pnl:,.2f}")
+    else:
+        st.info("هنوز معامله آزمایشی بسته‌شده‌ای ثبت نشده است.")
 
-st.divider()
-st.subheader("تاریخچه معاملات آزمایشی")
-if st.session_state.paper_trades:
-    history = pd.DataFrame(st.session_state.paper_trades)
-    st.dataframe(history.style.format({
-        "قیمت ورود": "${:,.6f}",
-        "قیمت خروج": "${:,.6f}",
-        "مقدار": "{:.8f}",
-        "کارمزد کل": "${:,.4f}",
-        "سود/زیان خالص": "${:,.4f}",
-    }), use_container_width=True, hide_index=True)
-    total_pnl = sum(t["سود/زیان خالص"] for t in st.session_state.paper_trades)
-    st.metric("سود/زیان خالص معاملات بسته‌شده", f"${total_pnl:,.2f}")
-else:
-    st.info("هنوز معامله آزمایشی بسته‌شده‌ای ثبت نشده است.")
+    if errors:
+        with st.expander(f"جزئیات خطاها ({len(errors)})"):
+            for error in errors:
+                st.write(error)
 
-if errors:
-    with st.expander(f"جزئیات خطاها ({len(errors)})"):
-        for error in errors:
-            st.write(error)
+    st.caption("زمان بارگذاری: " + datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"))
+    st.caption("NOVA v5.0 - 20s Auto Scan / Automatic Paper Entries / Risk Controls")
 
-st.caption("زمان بارگذاری: " + datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"))
-st.caption("NOVA v4.0 - Paper Trading Engine / Risk Controls / Trade History")
+
+trading_dashboard()
