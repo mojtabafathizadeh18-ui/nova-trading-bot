@@ -160,6 +160,15 @@ def get_position(account):
     return json.loads(raw) if raw else None
 
 
+def last_known_bid(conn, market):
+    row = conn.execute(
+        "SELECT best_bid, observed_at FROM market_snapshots WHERE market=? ORDER BY id DESC LIMIT 1",
+        (market,)).fetchone()
+    if not row:
+        return None, None
+    return float(row["best_bid"]), row["observed_at"]
+
+
 def trade_close(conn, account, position, exit_price, reason):
     exit_fee = position["qty"] * exit_price * FEE_RATE
     gross = position["qty"] * (exit_price - position["entry"])
@@ -207,8 +216,14 @@ def main():
         today = utc_now().date().isoformat()
         position = account["position"]
         equity_before = account["cash"]
-        if position and position["symbol"] in books:
-            equity_before += position["qty"] * books[position["symbol"]]["bid"]
+        if position:
+            mark_bid = books.get(position["symbol"], {}).get("bid")
+            if mark_bid is None:
+                mark_bid, mark_time = last_known_bid(conn, position["market"])
+                if mark_bid is not None:
+                    note = f"{note}; using last-known {position['market']} price from {mark_time}"
+            if mark_bid is not None:
+                equity_before += position["qty"] * mark_bid
         if account["day"] != today:
             account["day"] = today
             account["day_start_equity"] = equity_before
@@ -228,10 +243,15 @@ def main():
         position = account["position"]
         market_value = 0.0
         unrealized = 0.0
-        if position and position["symbol"] in books:
-            bid = books[position["symbol"]]["bid"]
-            market_value = position["qty"] * bid
-            unrealized = position["qty"] * (bid - position["entry"]) - position["entry_fee"] - market_value * FEE_RATE
+        if position:
+            bid = books.get(position["symbol"], {}).get("bid")
+            if bid is None:
+                bid, mark_time = last_known_bid(conn, position["market"])
+                if bid is not None:
+                    note = f"{note}; position valued with stale last-known price from {mark_time}"
+            if bid is not None:
+                market_value = position["qty"] * bid
+                unrealized = position["qty"] * (bid - position["entry"]) - position["entry_fee"] - market_value * FEE_RATE
         equity = account["cash"] + market_value
         realized_today = conn.execute(
             "SELECT COALESCE(SUM(net),0) FROM paper_trades WHERE substr(closed,1,10)=?",
