@@ -125,7 +125,7 @@ def compute_indicator(market):
 def refresh_indicators():
     global indicator_cache, last_indicator_fetch
     now = time.monotonic()
-    if now - last_indicator_fetch < 60 and indicator_cache:
+    if now - last_indicator_fetch < 60:
         return indicator_cache
     fresh = {}
     errors = []
@@ -135,8 +135,8 @@ def refresh_indicators():
         except Exception as exc:
             errors.append(f"{market}: {type(exc).__name__}: {exc}")
     last_indicator_fetch = now
-    if fresh:
-        indicator_cache = fresh
+    # Never reuse old signals after a failed/partial refresh.
+    indicator_cache = fresh
     if errors:
         log.warning("Candle analysis incomplete: %s", " | ".join(errors))
     return fresh
