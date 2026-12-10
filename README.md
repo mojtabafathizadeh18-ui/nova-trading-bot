@@ -106,3 +106,15 @@ Default simulated balance: 1,000 USD. Set `GOLD_XAU_INITIAL_USD` before first da
 The worker uses no leverage, one open simulated position, a 0.5% risk budget, 1% daily loss stop, 1.5% stop loss, 3% take profit, and a 0.1% simulated fee per side. These are experimental rules, not a profit promise. XAU/USD is a spot reference feed, not a broker execution price; broker spreads, slippage, and execution costs are not modeled.
 
 No broker connection, account credentials, real orders, leverage, or withdrawals are implemented. The worker is experimental and must be paper-tested before any real-money consideration.
+
+## Shared paper-trading dashboard
+
+A separate Streamlit page is available at `pages/1_داشبورد_مشترک.py`. It reads exported SQLite snapshots from the NOVA and XAU/USD Termux workers. It does not connect to the phone in real time; re-export and upload the files to refresh the report.
+
+On Termux, from the repository folder:
+
+```bash
+python export_dashboard_data.py
+```
+
+If Termux storage permission has not been granted, run `termux-setup-storage` once and approve access. The export helper uses SQLite's backup API to create consistent copies in Android's Download folder when available. Upload `nova_dashboard.sqlite3` and `gold_dashboard.sqlite3` using the two upload controls on the shared dashboard page. These are paper-trading databases only; never upload credentials or wallet secrets.
