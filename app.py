@@ -9,7 +9,6 @@ import streamlit as st
 
 st.set_page_config(page_title="NOVA", page_icon="🚀", layout="wide")
 
-st.sidebar.page_link("pages/shared_dashboard.py", label="📊 داشبورد مشترک")
 
 API_BASE = "https://apiv2.nobitex.ir"
 TRADE_MARKETS = {"BTC": "BTCIRT", "ETH": "ETHIRT", "XRP": "XRPIRT"}
