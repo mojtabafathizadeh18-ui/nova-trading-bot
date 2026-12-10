@@ -72,8 +72,21 @@ def api_get(path, params=None, timeout=10):
     url = API_BASE + path + (("?" + query) if query else "")
     req = urllib.request.Request(url, headers={
         "User-Agent": "NOVA-Toobit-Paper-Worker/1.0", "Accept": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as response:
-        return json.loads(response.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        if exc.code == 429:
+            reset_ms = exc.headers.get("X-Api-Limit-Reset-Timestamp")
+            wait_seconds = 30
+            if reset_ms:
+                try:
+                    wait_seconds = max(5, min(60, int(reset_ms) / 1000 - time.time()))
+                except (TypeError, ValueError):
+                    pass
+            log.warning("Toobit rate limit (429); backing off for %.0f seconds", wait_seconds)
+            time.sleep(wait_seconds)
+        raise
 
 
 def fetch_markets():
