@@ -1,4 +1,4 @@
-"""Independent PAPER-only gold worker for Iran 18K gold and global XAU/USD.
+"""Independent PAPER-only worker for global XAU/USD spot reference prices.
 Public price feeds only. No broker connection, real orders, leverage, or withdrawals.
 """
 import json
@@ -10,12 +10,9 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
-TALASANJ_KEY = os.getenv("TALASANJ_KEY", "").strip()
-TALASANJ_BASE = "https://talasanj.info/api/v1"
 XAUS_BASE = "https://xaus.com/api/v1"
 DB_PATH = os.getenv("GOLD_DB_PATH", "data/gold_paper.sqlite3")
 POLL_SECONDS = max(60, int(os.getenv("GOLD_POLL_SECONDS", "120")))
-IRAN_INITIAL_TOMAN = float(os.getenv("GOLD_IRAN_INITIAL_TOMAN", "10000000"))
 XAU_INITIAL_USD = float(os.getenv("GOLD_XAU_INITIAL_USD", "1000"))
 FEE_RATE = 0.001
 RISK_PER_TRADE = 0.005
@@ -40,16 +37,6 @@ def get_json(url, headers=None, timeout=15):
         **(headers or {})})
     with urllib.request.urlopen(request, timeout=timeout) as response:
         return json.loads(response.read().decode("utf-8"))
-
-
-def talasanj_get(path, params=None):
-    if not TALASANJ_KEY:
-        raise RuntimeError("Iran gold feed needs TALASANJ_KEY; see setup instructions in README")
-    query = urllib.parse.urlencode(params or {})
-    headers = {"Authorization": "Bearer " + TALASANJ_KEY,
-               "X-Client-Name": "NOVA-Gold-Paper",
-               "X-Client-Url": "https://github.com/mojtabafathizadeh18-ui/nova-trading-bot"}
-    return get_json(TALASANJ_BASE + path + (("?" + query) if query else ""), headers)
 
 
 def ema(values, period):
@@ -79,26 +66,6 @@ def indicator(closes):
     signal = "bullish" if e20 > e50 and 50 <= rsi < 70 else (
         "bearish" if e20 < e50 and 30 < rsi <= 50 else "wait")
     return {"ema20": e20, "ema50": e50, "rsi": rsi, "signal": signal}
-
-
-def fetch_iran_gold():
-    # Talasanj provides Tehran market prices in toman and minute-level intraday history.
-    snapshot = talasanj_get("/prices", {"unit": "toman"})
-    prices = snapshot.get("prices", {})
-    item = prices.get("gram18") or {}
-    price = float(item.get("price", 0))
-    updated = snapshot.get("updated_at")
-    if price <= 0 or not updated:
-        raise ValueError("Talasanj response missing gram18 price/timestamp")
-    asof = datetime.fromisoformat(updated.replace("Z", "+00:00"))
-    age = (now_utc() - asof.astimezone(timezone.utc)).total_seconds()
-    if age < -30 or age > MAX_PRICE_AGE_SECONDS:
-        raise ValueError(f"Talasanj price is stale/future (age={age:.0f}s)")
-    hist = talasanj_get("/history", {"symbol": "gram18", "range": "1d"})
-    points = hist.get("points", [])
-    closes = [float(point[1]) for point in points if isinstance(point, (list, tuple)) and len(point) >= 2]
-    return {"price": price, "closes": closes, "asof": asof.isoformat(),
-            "currency": "TOMAN", "source": "Talasanj", "age": age}
 
 
 def fetch_xau():
@@ -146,7 +113,7 @@ def db_connect():
         id INTEGER PRIMARY KEY AUTOINCREMENT, observed_at TEXT NOT NULL,
         market TEXT NOT NULL, price REAL NOT NULL, source TEXT NOT NULL)""")
     today = now_utc().date().isoformat()
-    for market, cash in (("IRAN_GRAM18", IRAN_INITIAL_TOMAN), ("XAUUSD", XAU_INITIAL_USD)):
+    for market, cash in (("XAUUSD", XAU_INITIAL_USD),):
         conn.execute("INSERT OR IGNORE INTO accounts VALUES (?,?,?,?,?,?,?)",
                      (market, cash, cash, None, today, cash, None))
     conn.commit()
@@ -253,23 +220,20 @@ def process_market(conn, market, feed):
 
 def main():
     conn = db_connect()
-    log.info("NOVA GOLD PAPER worker started; markets=Iran 18K gram + global XAU/USD; poll=%ss db=%s",
+    log.info("NOVA GOLD PAPER worker started; market=XAU/USD only; poll=%ss db=%s",
              POLL_SECONDS, DB_PATH)
     log.info("PAPER ONLY. No broker credentials, real orders, leverage, or withdrawals.")
-    if not TALASANJ_KEY:
-        log.warning("TALASANJ_KEY is not set: Iran 18K market will remain disabled; XAU/USD can still run.")
     while True:
         started = time.monotonic()
-        for market, fetcher in (("IRAN_GRAM18", fetch_iran_gold), ("XAUUSD", fetch_xau)):
-            try:
-                feed = fetcher()
-                process_market(conn, market, feed)
-            except Exception as exc:
-                note = type(exc).__name__ + ": " + str(exc)
-                log.error("%s feed/strategy unavailable: %s", market, note)
-                conn.execute("INSERT INTO cycles(observed_at,market,note) VALUES(?,?,?)",
-                             (now_utc().isoformat(timespec="seconds"), market, note))
-                conn.commit()
+        try:
+            feed = fetch_xau()
+            process_market(conn, "XAUUSD", feed)
+        except Exception as exc:
+            note = type(exc).__name__ + ": " + str(exc)
+            log.error("XAUUSD feed/strategy unavailable: %s", note)
+            conn.execute("INSERT INTO cycles(observed_at,market,note) VALUES(?,?,?)",
+                         (now_utc().isoformat(timespec="seconds"), "XAUUSD", note))
+            conn.commit()
         elapsed = time.monotonic() - started
         time.sleep(max(5, POLL_SECONDS - int(elapsed)))
 
