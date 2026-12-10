@@ -87,3 +87,30 @@ python -u toobit_worker.py
 - Public market-data availability does not establish eligibility to use Toobit's account or trading services. Check current regional terms with Toobit directly; do not use VPN/proxy or inaccurate details to bypass regional restrictions.
 
 This worker is experimental paper-trading software. Validate API connectivity, symbol metadata, fills, fees, and accounting over an extended test before relying on its results.
+
+
+## Independent gold paper worker: Iran 18K and global XAU/USD
+
+The optional `gold_worker.py` maintains two separate simulated accounts:
+- `IRAN_GRAM18`: 18-karat gold per gram in toman, using the Talasanj public API.
+- `XAUUSD`: international spot gold per troy ounce in USD, using the XAUS public API.
+
+Run:
+
+```bash
+python -u gold_worker.py
+```
+
+The global XAU/USD feed needs no API key. The Iran feed requires a free Talasanj API key for automated polling/history. Obtain it from the official Talasanj bot/documentation, then set it locally in Termux (never paste it into chat or commit it):
+```bash
+export TALASANJ_KEY='YOUR_KEY'
+```
+Talasanj's free API requires visible attribution wherever its prices are displayed: «قیمت‌ها از طلاسنج» with a link to https://talasanj.info. It documents 20-second price updates, 20,000 daily requests on the free keyed plan, and a minute-level intraday history endpoint. Without the key, the Iran market stays disabled; the code does not repeatedly consume the no-key trial quota.
+
+XAUS provides keyless XAU/USD spot and 15-minute chart data; the worker checks feed freshness before using a quote. If a feed or history is stale/unavailable, that market is skipped rather than generating a signal from stale prices.
+
+Default independent paper balances are 10,000,000 toman for Iran 18K and 1,000 USD for XAU/USD. Override before first database creation with `GOLD_IRAN_INITIAL_TOMAN` and `GOLD_XAU_INITIAL_USD`. The database is `data/gold_paper.sqlite3`, separate from both crypto worker databases. Poll interval defaults to 120 seconds (`GOLD_POLL_SECONDS`).
+
+Both markets use separate paper accounts, no leverage, one position per market, 0.5% risk budget, 1% daily loss stop, 1.5% stop loss, 3% take profit, and a 0.1% simulated fee per side. These are experimental rules, not a profit promise. Local 18K spot quotations are indicative and are not executable dealer bids/asks; real jewelry/physical-gold spreads, taxes, and fees are not modeled. XAU/USD is a spot reference feed, not a broker execution price.
+
+No broker connection, account credentials, real orders, leverage, or withdrawals are implemented. Check each data provider's terms and local laws before use. The worker is experimental and must be paper-tested before any real-money consideration.
