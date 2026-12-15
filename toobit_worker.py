@@ -265,45 +265,51 @@ def main():
         account = load_account(conn)
         today = utc_now().date().isoformat()
         position = account["position"]
-        mark = books.get(position["symbol"], {}).get("bid") if position else None
-        if position and mark is None:
-            mark, mark_time = last_bid(conn, position["symbol"])
-            if mark is not None:
-                note += "; using stale mark from " + str(mark_time)
-        equity_before = account["cash"] + (position["qty"] * mark if position and mark else 0)
-        if account["day"] != today:
-            account["day"] = today
-            account["day_start_equity"] = equity_before
 
-        # Exits require a fresh bid; stale prices never trigger exits or entries.
-        position = account["position"]
-        if position and position["symbol"] in books:
-            bid = books[position["symbol"]]["bid"]
-            if bid <= position["stop"]:
-                close_position(conn, account, position, bid, "stop_loss")
-            elif bid >= position["target"]:
-                close_position(conn, account, position, bid, "take_profit")
+        # A position is valued and managed only with a bid from this cycle.
+        # Last-known snapshots are diagnostic only and are never treated as live prices.
+        fresh_position_bid = (
+            books.get(position["symbol"], {}).get("bid") if position else None
+        )
+        if position and fresh_position_bid is None:
+            _, last_time = last_bid(conn, position["symbol"])
+            note += "; OPEN POSITION MARK UNAVAILABLE"
+            if last_time:
+                note += " (last snapshot " + str(last_time) + ")"
+
+        # Exits require a fresh bid; stale prices never trigger exits.
+        if position and fresh_position_bid is not None:
+            if fresh_position_bid <= position["stop"]:
+                close_position(conn, account, position, fresh_position_bid, "stop_loss")
+            elif fresh_position_bid >= position["target"]:
+                close_position(conn, account, position, fresh_position_bid, "take_profit")
 
         indicators = refresh_indicators(symbols) if books and symbols else {}
         position = account["position"]
         mark = books.get(position["symbol"], {}).get("bid") if position else None
-        if position and mark is None:
-            mark, mark_time = last_bid(conn, position["symbol"])
-            if mark is not None:
-                note += "; position valued at last-known price from " + str(mark_time)
-        market_value = position["qty"] * mark if position and mark else 0.0
+        mark_is_fresh = (position is None) or (mark is not None)
+        market_value = position["qty"] * mark if position and mark is not None else 0.0
         unrealized = 0.0
-        if position and mark:
+        if position and mark is not None:
             unrealized = (position["qty"] * (mark - position["entry"])
                           - position["entry_fee"] - market_value * FEE_RATE)
-        equity = account["cash"] + market_value
+
+        # Do not publish a fabricated cash-only equity while an open position
+        # has no current bid. SQLite cycle fields are nullable by design.
+        equity = account["cash"] + market_value if mark_is_fresh else None
         realized_today = conn.execute(
             "SELECT COALESCE(SUM(net),0) FROM trades WHERE substr(closed,1,10)=?",
             (today,)).fetchone()[0]
-        daily_pnl = realized_today + unrealized
+        daily_pnl = (realized_today + unrealized) if mark_is_fresh else None
+
+        # Roll the daily baseline only when the account can be valued reliably.
+        if account["day"] != today and equity is not None:
+            account["day"] = today
+            account["day_start_equity"] = equity
         daily_limit = account["day_start_equity"] * DAILY_LOSS_LIMIT
 
-        if account["position"] is None and books and indicators and daily_pnl > -daily_limit:
+        if (account["position"] is None and books and indicators
+                and daily_pnl is not None and daily_pnl > -daily_limit):
             eligible = [(s, v) for s, v in indicators.items()
                         if s in books and v["signal"] == "bullish" and 50 <= v["rsi"] <= 65]
             cooldown = False
@@ -330,16 +336,20 @@ def main():
                     account["last_entry"] = opened
                     log.info("PAPER OPEN %s entry=%.8g qty=%.8g stop=%.8g target=%.8g",
                              symbol, ask, qty, ask * (1 - STOP_DISTANCE), ask * (1 + TAKE_PROFIT_DISTANCE))
-        elif daily_pnl <= -daily_limit:
+        elif daily_pnl is not None and daily_pnl <= -daily_limit:
             log.error("DAILY LOSS LIMIT reached: %.4f USDT; new entries blocked", daily_pnl)
+        elif daily_pnl is None:
+            log.warning("Account equity unavailable because the open position has no fresh bid; entries blocked")
 
         save_account(conn, account)
         conn.execute("INSERT INTO cycles(observed_at,markets_ok,equity,daily_pnl,note) VALUES(?,?,?,?,?)",
                      (utc_now().isoformat(timespec="seconds"), len(books), equity, daily_pnl, note))
         conn.commit()
         position = account["position"]
-        log.info("PAPER STATUS cash=%.4f equity=%.4f daily_pnl=%.4f open_position=%s markets=%d indicators=%d",
-                 account["cash"], equity, daily_pnl,
+        equity_text = "unavailable" if equity is None else "%.4f" % equity
+        pnl_text = "unavailable" if daily_pnl is None else "%.4f" % daily_pnl
+        log.info("PAPER STATUS cash=%.4f equity=%s daily_pnl=%s open_position=%s markets=%d indicators=%d",
+                 account["cash"], equity_text, pnl_text,
                  position["symbol"] if position else "none", len(books), len(indicators))
         elapsed = time.monotonic() - started
         time.sleep(max(1, POLL_SECONDS - int(elapsed)))
